@@ -185,6 +185,7 @@ void FileSource::runLoop() {
     Format fmt = Format::Cf32;
     if (ext == ".flac" || ext == ".wav" || ext == ".ogg") fmt = Format::Sndfile;
     else if (ext == ".cs16" || ext == ".s16") fmt = Format::Cs16;
+    else if (ext == ".cs8" || ext == ".s8") fmt = Format::Cs8;
     else if (ext == ".cu8" || ext == ".u8") fmt = Format::Cu8;
 
     void* sf = nullptr;
@@ -210,6 +211,7 @@ void FileSource::runLoop() {
             return;
         }
         if (fmt == Format::Cs16) frameBytes = 4;
+        else if (fmt == Format::Cs8) frameBytes = 2;
         else if (fmt == Format::Cu8) frameBytes = 2;
         else frameBytes = 8;
         const auto fileBytes = int64_t(rawFile.tellg());
@@ -276,6 +278,15 @@ void FileSource::runLoop() {
             constexpr float inv = 1.0f / 32768.0f;
             for (size_t i = 0; i < got; ++i) {
                 iqBuf[i] = {float(s16Buf[2 * i]) * inv, float(s16Buf[2 * i + 1]) * inv};
+            }
+        } else if (fmt == Format::Cs8) {
+            u8Buf.resize(wantFrames * 2);
+            rawFile.read(reinterpret_cast<char*>(u8Buf.data()), std::streamsize(wantFrames * frameBytes));
+            got = size_t(rawFile.gcount()) / frameBytes;
+            constexpr float inv = 1.0f / 128.0f;
+            for (size_t i = 0; i < got; ++i) {
+                iqBuf[i] = {float(int8_t(u8Buf[2 * i])) * inv,
+                            float(int8_t(u8Buf[2 * i + 1])) * inv};
             }
         } else {
             u8Buf.resize(wantFrames * 2);

@@ -123,6 +123,18 @@ The player has two sources: **IQ File** (open a recording) and **Network SDR (Ki
 - **Record IQ.** Any live source can be captured as raw IQ for later offline analysis; the player reads `.cf32`, `.cs16`, `.cu8`, `.wav` and `.flac`.
 - **Offline playback.** Open an IQ file, set its sample rate, and scrub, pause, loop and change speed (0.5×–4×).
 
+### Verified end to end
+
+A 20-second slice of a 0.912 MSPS `.cs8` capture of the 6140 kHz transmission decodes cleanly:
+
+```
+elapsed_ms=6664 rate=912000 FAC=44/47 SDC=13/18 SNR=16.83dB sync=1
+pcm_samples=710400 rms=0.052269 clips=0 evs_frames=760 drops=0
+```
+
+with recovered bulletin text such as `상경보입니다. 오늘과 래일 조선동해의 대부분해상과 …` and the
+city temperature list `강계 -10℃, 청진 -7℃, 혜산 -15℃, 남포 -1℃, 라선 -7℃, 개성 -3℃`.
+
 ---
 
 ## Building
