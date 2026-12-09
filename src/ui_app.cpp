@@ -271,8 +271,8 @@ void drawEvsTimeline(const UiSnapshot& snap, float widthPx) {
         100.0 * double(snap.evsDecoded) / double(tot)
     );
 
-    const float rowH = 13.0f;
-    const float h = rowH * 4.0f + 6.0f;
+    const float rowH = ImGui::GetTextLineHeight() + 3.0f;
+    const float h = rowH * 4.0f + 8.0f;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const ImVec2 br(p.x + widthPx, p.y + h);
@@ -655,10 +655,10 @@ int runGuiApp(const std::string& initialIqFile) {
         int mx = 0, my = 0, mw = 1440, mh = 920;
         if (mon) glfwGetMonitorWorkarea(mon, &mx, &my, &mw, &mh);
         if (mw > 200 && mh > 200) {
-            winW = (mw * 9) / 10;
-            winH = (mh * 9) / 10;
-            if (winW > 1600) winW = 1600;
-            if (winH > 1000) winH = 1000;
+            winW = (mw * 95) / 100;
+            winH = (mh * 92) / 100;
+            if (winW > 1920) winW = 1920;
+            if (winH > 1200) winH = 1200;
         }
     }
     GLFWwindow* window = glfwCreateWindow(winW, winH, "KCBS-2 Player", nullptr, nullptr);
@@ -819,13 +819,15 @@ int runGuiApp(const std::string& initialIqFile) {
         ImGui::SetNextWindowPos(vp->WorkPos);
         ImGui::SetNextWindowSize(vp->WorkSize);
         ImGui::Begin("KCBS2Main", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings);
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
         // Top Bar
         {
             // Height follows the font size so nothing clips on a high-DPI display.
             const float topRowH = ImGui::GetFrameHeightWithSpacing();
-            ImGui::BeginChild("TopControls", ImVec2(0, topRowH * 2.0f + 26.0f), true);
+            ImGui::BeginChild("TopControls", ImVec2(0, topRowH * 3.6f + 16.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
             if (ImGui::Button(ui.mainTab == 0 ? "[ Home ]" : "Home")) ui.mainTab = 0;
             ImGui::SameLine();
@@ -857,13 +859,13 @@ int runGuiApp(const std::string& initialIqFile) {
                 ui.ctrl.setCenterFrequency(6140000.0);
             }
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(110);
+            ImGui::SetNextItemWidth(190);
             if (ImGui::InputDouble("Center", &ui.centerKHz, 1.0, 50.0, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
                 ui.ctrl.setCenterFrequency(ui.centerKHz * 1000.0);
             }
             ImGui::SameLine();
             const float maxOffset = float(std::max(4000.0, snap.sampleRate * 0.48));
-            ImGui::SetNextItemWidth(130);
+            ImGui::SetNextItemWidth(170);
             if (ImGui::SliderFloat("Offset", &ui.tuneOffsetHz, -maxOffset, maxOffset, "%.0f")) {
                 ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
             }
@@ -878,7 +880,7 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::PopStyleColor();
             }
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(85);
+            ImGui::SetNextItemWidth(110);
             if (ImGui::SliderFloat("Vol", &ui.volume, 0.0f, 1.5f, "%.2f")) ui.ctrl.setAudioVolume(ui.volume);
             ImGui::SameLine();
             if (ImGui::Checkbox("Mute", &ui.muted)) ui.ctrl.setAudioMuted(ui.muted);
@@ -1082,9 +1084,11 @@ int runGuiApp(const std::string& initialIqFile) {
 
         // Upper Spectrum + Waterfall Area
         const float availH = ImGui::GetContentRegionAvail().y;
-        const float upperH = std::max(240.0f, availH * 0.45f);
+        const float gapY = ImGui::GetStyle().ItemSpacing.y;
+        const float upperH = std::max(200.0f, (availH - gapY) * 0.42f);
+        const float lowerH = std::max(160.0f, availH - upperH - gapY);
         {
-            ImGui::BeginChild("SpectrumWaterfall", ImVec2(0, upperH), true);
+            ImGui::BeginChild("SpectrumWaterfall", ImVec2(0, upperH), true, ImGuiWindowFlags_NoScrollbar);
             ImGui::Text("RF Spectrum & Waterfall  (%.3f MHz, Span %.1f kHz, DRM Passband +/-5 kHz)",
                         (snap.centerHz + snap.tuneOffsetHz) / 1e6,
                         snap.sampleRate / 1000.0);
@@ -1158,7 +1162,7 @@ int runGuiApp(const std::string& initialIqFile) {
 
         // Lower Decode Details Deck
         {
-            ImGui::BeginChild("DecodeDetails", ImVec2(0, 0), false);
+            ImGui::BeginChild("DecodeDetails", ImVec2(0, lowerH), false, ImGuiWindowFlags_NoScrollbar);
             const float totalW = ImGui::GetContentRegionAvail().x;
             const float col1W = std::max(330.0f, totalW * 0.34f);
             const float col2W = std::max(320.0f, totalW * 0.28f);
@@ -1346,9 +1350,13 @@ int runGuiApp(const std::string& initialIqFile) {
         // ---------------------------------------------------------------- Home
         // Full-screen landing page so the application explains itself on first run.
         if (ui.mainTab == 0) {
+            // Sit below the top bar so the Home / Player tabs stay visible and clickable.
             const ImGuiViewport* vph = ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(vph->WorkPos);
-            ImGui::SetNextWindowSize(vph->WorkSize);
+            const ImGuiStyle& hst = ImGui::GetStyle();
+            const float topBarH = ImGui::GetFrameHeightWithSpacing() * 3.6f + 16.0f
+                                + hst.WindowPadding.y * 2.0f + hst.ItemSpacing.y;
+            ImGui::SetNextWindowPos(ImVec2(vph->WorkPos.x, vph->WorkPos.y + topBarH));
+            ImGui::SetNextWindowSize(ImVec2(vph->WorkSize.x, vph->WorkSize.y - topBarH));
             ImGui::Begin("KCBS2Home", nullptr,
                          ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings);
