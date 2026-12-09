@@ -54,8 +54,8 @@ namespace player {
 
 namespace {
 
-// Named public receivers used for KCBS-2 recordings (Daegu daegus, Minoh) plus the
-// UberSDR tunnel. Selecting one fills the network source fields and the DRM frequency.
+// Named public receiver used for the KCBS-2 reference recordings, plus the
+// custom option. Selecting one fills the network source fields and the DRM frequency.
 static const char* nowStamp() {
     static char b[32];
     std::time_t t = std::time(nullptr);
@@ -79,8 +79,8 @@ struct NetPreset {
     double centerKHz;
 };
 static const NetPreset kNetPresets[] = {
-    {"Daegu, KR  (HL5NTR KiwiSDR)",      1, "hl5ntr.ddns.net",         8074, "/SND", false, 3205.0},
-    {"Custom (enter host manually)",    -1, "",                            0,   "",   false, 3205.0},
+    {"Daegu, KR (HL5NTR)",               1, "hl5ntr.ddns.net",         8074, "/SND", false, 3205.0},
+    {"Custom",                         -1, "",                            0,   "",   false, 3205.0},
 };
 static constexpr int kNetPresetCount = int(sizeof(kNetPresets) / sizeof(kNetPresets[0]));
 
@@ -842,12 +842,20 @@ int runGuiApp(const std::string& initialIqFile) {
             const char* sourceNames[] = {"IQ File", "Network SDR (KiwiSDR)"};
             static const int kSourceMap[] = {0, 5};
             int shownSource = (ui.sourceIdx == 5) ? 1 : 0;
-            ImGui::SetNextItemWidth(190);
-            if (ImGui::Combo("Source", &shownSource, sourceNames, 2)) {
+            // Combo width follows the longest label so nothing is ever truncated.
+            auto comboWidth = [](const char* const* items, int n) {
+                float w = 0.0f;
+                for (int i = 0; i < n; ++i) w = std::max(w, ImGui::CalcTextSize(items[i]).x);
+                return w + ImGui::GetFrameHeight() + 18.0f;
+            };
+            ImGui::TextUnformatted("Source");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(comboWidth(sourceNames, 2));
+            if (ImGui::Combo("##source", &shownSource, sourceNames, 2)) {
                 ui.uiToast.clear();
                 ui.sourceIdx = kSourceMap[shownSource];
             }
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, 18.0f);
 
             if (ImGui::Button("3205 kHz")) {
                 ui.centerKHz = 3205.0;
@@ -858,30 +866,52 @@ int runGuiApp(const std::string& initialIqFile) {
                 ui.centerKHz = 6140.0;
                 ui.ctrl.setCenterFrequency(6140000.0);
             }
+            ImGui::SameLine(0.0f, 18.0f);
+
+            // Label first, then the value, then the step buttons, so the group reads
+            // "Center 3205.00 [-] [+]" instead of a label stranded after the field.
+            ImGui::TextUnformatted("Center");
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(190);
-            if (ImGui::InputDouble("Center", &ui.centerKHz, 1.0, 50.0, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
+            ImGui::SetNextItemWidth(140);
+            if (ImGui::InputDouble("##center", &ui.centerKHz, 0.0, 0.0, "%.2f",
+                                   ImGuiInputTextFlags_EnterReturnsTrue)) {
                 ui.ctrl.setCenterFrequency(ui.centerKHz * 1000.0);
             }
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button("-##cf", ImVec2(28, 0))) {
+                ui.centerKHz -= 1.0;
+                ui.ctrl.setCenterFrequency(ui.centerKHz * 1000.0);
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button("+##cf", ImVec2(28, 0))) {
+                ui.centerKHz += 1.0;
+                ui.ctrl.setCenterFrequency(ui.centerKHz * 1000.0);
+            }
+            ImGui::SameLine(0.0f, 18.0f);
+
             const float maxOffset = float(std::max(4000.0, snap.sampleRate * 0.48));
-            ImGui::SetNextItemWidth(170);
-            if (ImGui::SliderFloat("Offset", &ui.tuneOffsetHz, -maxOffset, maxOffset, "%.0f")) {
+            ImGui::TextUnformatted("Offset");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(150);
+            if (ImGui::SliderFloat("##offset", &ui.tuneOffsetHz, -maxOffset, maxOffset, "%.0f Hz")) {
                 ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
             }
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, 18.0f);
+
             if (snap.running) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.22f, 0.22f, 1.0f));
-                if (ImGui::Button("STOP", ImVec2(76, 0))) ui.ctrl.stop();
+                if (ImGui::Button("STOP", ImVec2(86, 0))) ui.ctrl.stop();
                 ImGui::PopStyleColor();
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.32f, 1.0f));
-                if (ImGui::Button("START", ImVec2(76, 0))) startSelectedSource(ui);
+                if (ImGui::Button("START", ImVec2(86, 0))) startSelectedSource(ui);
                 ImGui::PopStyleColor();
             }
+            ImGui::SameLine(0.0f, 18.0f);
+            ImGui::TextUnformatted("Vol");
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(110);
-            if (ImGui::SliderFloat("Vol", &ui.volume, 0.0f, 1.5f, "%.2f")) ui.ctrl.setAudioVolume(ui.volume);
+            ImGui::SetNextItemWidth(120);
+            if (ImGui::SliderFloat("##vol", &ui.volume, 0.0f, 1.5f, "%.2f")) ui.ctrl.setAudioVolume(ui.volume);
             ImGui::SameLine();
             if (ImGui::Checkbox("Mute", &ui.muted)) ui.ctrl.setAudioMuted(ui.muted);
 
@@ -928,7 +958,7 @@ int runGuiApp(const std::string& initialIqFile) {
                 }
                 ImGui::SameLine();
                 const char* rNames[] = {"48 kHz", "12 kHz", "192 kHz", "1.024 M", "2.4 M"};
-                ImGui::SetNextItemWidth(82);
+                ImGui::SetNextItemWidth(110);
                 ImGui::Combo("Raw SR", &ui.fileRawRateIdx, rNames, 5);
                 ImGui::SameLine();
                 if (ImGui::Checkbox("Loop", &ui.fileLoop)) ui.ctrl.setLoop(ui.fileLoop);
@@ -942,7 +972,7 @@ int runGuiApp(const std::string& initialIqFile) {
                     ImGui::SameLine();
                 }
                 const char* spdNames[] = {"0.5x", "1x", "2x", "4x"};
-                ImGui::SetNextItemWidth(64);
+                ImGui::SetNextItemWidth(95);
                 if (ImGui::Combo("Spd", &ui.fileSpeedIdx, spdNames, 4)) ui.ctrl.setPlaybackSpeed(kSpeeds[ui.fileSpeedIdx]);
             } else if (ui.sourceIdx == 1) {
                 drawDeviceCombo("Device##rtl", 240.0f, ui.rtlDevices, ui.rtlDevIdx, "(No RTL-SDR found)");
@@ -1018,7 +1048,10 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::Checkbox("Amp", &ui.hackrfAmp);
             } else if (ui.sourceIdx == 5) {
                 // Preset selector: our own recording receivers plus a custom option.
-                ImGui::SetNextItemWidth(250);
+                float recvW = 0.0f;
+                for (int i = 0; i < kNetPresetCount; ++i)
+                    recvW = std::max(recvW, ImGui::CalcTextSize(kNetPresets[i].label).x);
+                ImGui::SetNextItemWidth(recvW + ImGui::GetFrameHeight() + 18.0f);
                 if (ImGui::BeginCombo("Receiver", kNetPresets[ui.netPresetIdx].label)) {
                     for (int i = 0; i < kNetPresetCount; ++i) {
                         const bool sel = (i == ui.netPresetIdx);
@@ -1039,8 +1072,6 @@ int runGuiApp(const std::string& initialIqFile) {
                     }
                     ImGui::EndCombo();
                 }
-                ImGui::SameLine();
-                ImGui::TextDisabled("(Daegu / Minoh are our recording receivers)");
 
                 const char* pNames[] = {"UberSDR WS/WSS", "KiwiSDR WS", "rtl_tcp"};
                 ImGui::SetNextItemWidth(135);
@@ -1092,12 +1123,21 @@ int runGuiApp(const std::string& initialIqFile) {
             ImGui::Text("RF Spectrum & Waterfall  (%.3f MHz, Span %.1f kHz, DRM Passband +/-5 kHz)",
                         (snap.centerHz + snap.tuneOffsetHz) / 1e6,
                         snap.sampleRate / 1000.0);
-            ImGui::SameLine(ImGui::GetWindowWidth() - 320.0f);
-            ImGui::SetNextItemWidth(115);
-            if (ImGui::SliderFloat("Min##db", &ui.minDb, -140.0f, -30.0f, "%.0f dB")) ui.ctrl.setFftRange(ui.minDb, ui.maxDb);
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(115);
-            if (ImGui::SliderFloat("Max##db", &ui.maxDb, -50.0f, 10.0f, "%.0f dB")) ui.ctrl.setFftRange(ui.minDb, ui.maxDb);
+            {
+                // Size the dB controls from the font metrics so they are never clipped.
+                const float labelW = std::max(ImGui::CalcTextSize("Min").x, ImGui::CalcTextSize("Max").x);
+                const float sliderW = 130.0f;
+                const float pairW = (labelW + ImGui::GetStyle().ItemInnerSpacing.x + sliderW) * 2.0f
+                                  + ImGui::GetStyle().ItemSpacing.x + 8.0f;
+                const float startX = ImGui::GetWindowWidth() - pairW - ImGui::GetStyle().WindowPadding.x;
+                if (startX > ImGui::GetCursorPosX()) ImGui::SameLine(startX);
+                else ImGui::SameLine();
+                ImGui::SetNextItemWidth(sliderW);
+                if (ImGui::SliderFloat("Min##db", &ui.minDb, -140.0f, -30.0f, "%.0f dB")) ui.ctrl.setFftRange(ui.minDb, ui.maxDb);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(sliderW);
+                if (ImGui::SliderFloat("Max##db", &ui.maxDb, -50.0f, 10.0f, "%.0f dB")) ui.ctrl.setFftRange(ui.minDb, ui.maxDb);
+            }
 
             const ImVec2 rem = ImGui::GetContentRegionAvail();
             const float fftH = std::max(95.0f, rem.y * 0.46f);
