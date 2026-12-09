@@ -1,0 +1,7 @@
+build/
+build-win/
+release/*.zip
+release/*.exe
+*.o
+*.obj
+__pycache__/

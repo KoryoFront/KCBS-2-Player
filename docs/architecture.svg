@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="420" viewBox="0 0 980 420" role="img" aria-label="KCBS-2 Player signal chain: IQ source, DDC, DRM demodulation, 1.2 s superframe, mask recovery, EVS decode, audio out">
+  <style>
+    .box { fill:#111a24; stroke:#3d5a75; stroke-width:1.5; rx:8; }
+    .box.hi { fill:#14293a; stroke:#5fa8e0; }
+    .t { fill:#dce9f5; font:600 14px "Segoe UI",system-ui,sans-serif; }
+    .s { fill:#8fb0ca; font:12px "Segoe UI",system-ui,sans-serif; }
+    .arrow { stroke:#5fa8e0; stroke-width:2; fill:none; marker-end:url(#a); }
+    .lane { stroke:#24405a; stroke-width:1; stroke-dasharray:4 4; }
+  </style>
+  <defs>
+    <marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0,0 L7,4 L0,8 z" fill="#5fa8e0"/>
+    </marker>
+  </defs>
+  <rect width="980" height="420" fill="#0b1219"/>
+
+  <text x="24" y="34" class="t" style="font-size:19px">KCBS-2 Player — receive-only signal chain</text>
+  <text x="24" y="56" class="s">Daegu KiwiSDR → DRM → masked EVS 13.2 kbit/s → 48 kHz audio</text>
+
+  <g>
+    <rect class="box hi" x="24"  y="90" width="150" height="78"/>
+    <text class="t" x="40" y="116">IQ source</text>
+    <text class="s" x="40" y="136">KiwiSDR ws /SND</text>
+    <text class="s" x="40" y="152">or local .cf32 file</text>
+
+    <rect class="box" x="196" y="90" width="150" height="78"/>
+    <text class="t" x="212" y="116">Front end</text>
+    <text class="s" x="212" y="136">NCO mix to 0 Hz</text>
+    <text class="s" x="212" y="152">FIR decimate, 48 kHz</text>
+
+    <rect class="box" x="368" y="90" width="150" height="78"/>
+    <text class="t" x="384" y="116">DRM demod</text>
+    <text class="s" x="384" y="136">Mode B OFDM</text>
+    <text class="s" x="384" y="152">FAC / SDC / MSC</text>
+
+    <rect class="box" x="540" y="90" width="176" height="78"/>
+    <text class="t" x="556" y="116">716 B data units</text>
+    <text class="s" x="556" y="136">3 phases × 60 slots</text>
+    <text class="s" x="556" y="152">1.2 s superframe, 4 roles</text>
+
+    <rect class="box hi" x="738" y="90" width="218" height="78"/>
+    <text class="t" x="754" y="116">Mask recovery</text>
+    <text class="s" x="754" y="136">ks[0:16] from idle text tail</text>
+    <text class="s" x="754" y="152">TCX / ACELP / HQ per mode</text>
+  </g>
+
+  <path class="arrow" d="M174,129 H196"/>
+  <path class="arrow" d="M346,129 H368"/>
+  <path class="arrow" d="M518,129 H540"/>
+  <path class="arrow" d="M716,129 H738"/>
+
+  <path class="lane" d="M847,168 V196"/>
+
+  <g>
+    <rect class="box" x="738" y="196" width="218" height="78"/>
+    <text class="t" x="754" y="222">EVS synthesis</text>
+    <text class="s" x="754" y="242">3GPP TS 26.443 decoder</text>
+    <text class="s" x="754" y="258">16-bit PCM, 48 kHz</text>
+
+    <rect class="box hi" x="540" y="196" width="176" height="78"/>
+    <text class="t" x="556" y="222">Playback / record</text>
+    <text class="s" x="556" y="242">live audio out</text>
+    <text class="s" x="556" y="258">WAV + raw IQ capture</text>
+  </g>
+  <path class="arrow" d="M847,274 V300 H628 V274" transform="translate(0,0)"/>
+
+  <g>
+    <rect class="box" x="24" y="300" width="404" height="96"/>
+    <text class="t" x="40" y="326">What makes it decodable</text>
+    <text class="s" x="40" y="348">Eleven payload bytes per frame are XOR-masked at stride 3.</text>
+    <text class="s" x="40" y="366">The idle 16-byte text tail exposes ks[0:16]: role 0 fully,</text>
+    <text class="s" x="40" y="384">role 1's first five bytes — the anchors the solvers build on.</text>
+  </g>
+
+  <g>
+    <rect class="box" x="452" y="300" width="504" height="96"/>
+    <text class="t" x="468" y="326">Modes are not equal</text>
+    <text class="s" x="468" y="348">TCX20 — variable-length arithmetic coder: a wrong key desynchronises it.</text>
+    <text class="s" x="468" y="366">HQ — explicit bit budget: a wrong key changes consumed bits.</text>
+    <text class="s" x="468" y="384">ACELP — fixed-width fields: no decoder-side check; statistical priors only.</text>
+  </g>
+</svg>
