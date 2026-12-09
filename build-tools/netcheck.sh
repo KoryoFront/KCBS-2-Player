@@ -1,1 +1,0 @@
-for u in https://github.com http://github.com https://pypi.org http://www.fftw.org https://archive.ubuntu.com https://files.pythonhosted.org; do printf "%-34s " "$u"; timeout 12 curl -sS -o /dev/null -w "%{http_code}\n" "$u" 2>&1 | tail -c 80; echo; done
