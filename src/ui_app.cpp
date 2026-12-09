@@ -11,6 +11,14 @@
 
 #include <GLFW/glfw3.h>
 
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <commdlg.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -550,6 +558,32 @@ void launchNativeFilePicker(AppUiState& ui) {
 
     ui.pickerBusy.store(true, std::memory_order_relaxed);
     ui.pickerThread = std::thread([&ui, initDir]() {
+#ifdef _WIN32
+        // Native Windows file dialog.
+        std::string selected;
+        {
+            char szFile[MAX_PATH] = {0};
+            if (!initDir.empty()) {
+                std::snprintf(szFile, sizeof(szFile), "%s\\", initDir.c_str());
+            }
+            OPENFILENAMEA ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = nullptr;
+            ofn.lpstrFilter = "IQ Files\0*.cf32;*.flac;*.wav;*.cs16;*.cu8;*.iq;*.raw\0"
+                              "All Files\0*.*\0\0";
+            ofn.lpstrFile = szFile;
+            ofn.nMaxFile = MAX_PATH;
+            ofn.lpstrTitle = "Select IQ File";
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameA(&ofn)) selected = szFile;
+        }
+        {
+            std::lock_guard<std::mutex> lk(ui.pickerMtx);
+            if (!selected.empty()) ui.pendingSelectedPath = std::move(selected);
+        }
+        ui.pickerBusy.store(false, std::memory_order_relaxed);
+        return;
+#else
         std::string cmd;
         if (hasExecutableInPath("zenity")) {
             const std::string dirArg = initDir + "/";
@@ -593,12 +627,18 @@ void launchNativeFilePicker(AppUiState& ui) {
             }
         }
         ui.pickerBusy.store(false, std::memory_order_relaxed);
+#endif
     });
 }
 
 } // namespace
 
 int runGuiApp(const std::string& initialIqFile) {
+#ifdef _WIN32
+    // Without this the process is DPI-unaware, Windows bitmap-stretches the window and
+    // everything looks soft and small on a high-DPI display.
+    SetProcessDPIAware();
+#endif
     if (!glfwInit()) {
         std::fprintf(stderr, "Failed to initialize GLFW\n");
         return 1;
@@ -608,7 +648,15 @@ int runGuiApp(const std::string& initialIqFile) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    GLFWwindow* window = glfwCreateWindow(1440, 920, "KCBS-2 Player", nullptr, nullptr);
+    int winW = 1440, winH = 920;
+    {
+        // Size the window in physical pixels so it occupies a sensible area at any DPI.
+        float xs = 1.0f, ys = 1.0f;
+        GLFWmonitor* mon = glfwGetPrimaryMonitor();
+        if (mon) glfwGetMonitorContentScale(mon, &xs, &ys);
+        if (xs > 1.05f) { winW = int(1440 * xs * 0.8f); winH = int(920 * xs * 0.8f); }
+    }
+    GLFWwindow* window = glfwCreateWindow(winW, winH, "KCBS-2 Player", nullptr, nullptr);
     if (!window) {
         glfwTerminate();
         std::fprintf(stderr, "Failed to create GLFW window\n");
@@ -623,11 +671,47 @@ int runGuiApp(const std::string& initialIqFile) {
 
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    io.Fonts->AddFontDefault();
-    const char* cjkCandidates[] = {
+    // UI scale: follow the monitor DPI so text stays legible on high-DPI displays.
+    float uiScale = 1.0f;
+    {
+        float xs = 1.0f, ys = 1.0f;
+        glfwGetWindowContentScale(window, &xs, &ys);
+        if (xs > 0.1f) uiScale = xs;
+    }
+    const float uiPx = 18.0f * uiScale;
+
+    static const char* kLatinFonts[] = {
+#ifdef _WIN32
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/tahoma.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+#else
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+#endif
+    };
+    ImFont* baseFont = nullptr;
+    for (const char* path : kLatinFonts) {
+        std::ifstream f(path, std::ios::binary);
+        if (!f.good()) continue;
+        baseFont = io.Fonts->AddFontFromFileTTF(path, uiPx, nullptr, io.Fonts->GetGlyphRangesDefault());
+        if (baseFont) break;
+    }
+    if (!baseFont) io.Fonts->AddFontDefault();
+
+    // Hangul glyphs. Windows ships Malgun Gothic (malgun.ttf) and the older Gulim/Batang
+    // families; Linux uses Noto CJK. Without one of these the Korean text renders as '?'.
+    static const char* kCjkFonts[] = {
+#ifdef _WIN32
+        "C:/Windows/Fonts/malgun.ttf",
+        "C:/Windows/Fonts/gulim.ttc",
+        "C:/Windows/Fonts/batang.ttc",
+        "C:/Windows/Fonts/NotoSansCJK-Regular.ttc",
+#endif
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/unfonts-core/UnDotum.ttf",
     };
     AppUiState ui;
     glfwSetWindowUserPointer(window, &ui);
@@ -637,16 +721,16 @@ int runGuiApp(const std::string& initialIqFile) {
         std::lock_guard<std::mutex> lk(st->pickerMtx);
         st->pendingSelectedPath = paths[0];
     });
-    for (const char* path : cjkCandidates) {
+    for (const char* path : kCjkFonts) {
         std::ifstream f(path, std::ios::binary);
-        if (f.good()) {
-            ImFontConfig fcfg;
-            fcfg.MergeMode = true;
-            fcfg.PixelSnapH = true;
-            ui.cjkFont = io.Fonts->AddFontFromFileTTF(path, 17.0f, &fcfg, io.Fonts->GetGlyphRangesKorean());
-            break;
-        }
+        if (!f.good()) continue;
+        ImFontConfig fcfg;
+        fcfg.MergeMode = true;
+        fcfg.PixelSnapH = true;
+        ui.cjkFont = io.Fonts->AddFontFromFileTTF(path, uiPx, &fcfg, io.Fonts->GetGlyphRangesKorean());
+        if (ui.cjkFont) break;
     }
+    if (uiScale > 1.05f) ImGui::GetStyle().ScaleAllSizes(uiScale);
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
@@ -722,13 +806,16 @@ int runGuiApp(const std::string& initialIqFile) {
             ImGui::TextDisabled("|");
             ImGui::SameLine();
 
-            const char* sourceNames[] = {"IQ File", "RTL-SDR", "USRP B210 (UHD)", "Airspy HF+", "HackRF One", "Network IQ"};
-            ImGui::SetNextItemWidth(155);
-            if (ImGui::Combo("Source", &ui.sourceIdx, sourceNames, 6)) {
+            // Only the two sources this application ships for: a local IQ file and the
+            // network SDR (KiwiSDR WebSocket). The hardware backend code is still built,
+            // but is not offered here.
+            const char* sourceNames[] = {"IQ File", "Network SDR (KiwiSDR)"};
+            static const int kSourceMap[] = {0, 5};
+            int shownSource = (ui.sourceIdx == 5) ? 1 : 0;
+            ImGui::SetNextItemWidth(190);
+            if (ImGui::Combo("Source", &shownSource, sourceNames, 2)) {
                 ui.uiToast.clear();
-                if (ui.sourceIdx == 1 || ui.sourceIdx == 3 || ui.sourceIdx == 4) {
-                    refreshDevices(ui, ui.sourceIdx);
-                }
+                ui.sourceIdx = kSourceMap[shownSource];
             }
             ImGui::SameLine();
 
