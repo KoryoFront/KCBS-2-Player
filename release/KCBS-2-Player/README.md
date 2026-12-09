@@ -107,14 +107,12 @@ The player ships with the public receivers used to make the reference recordings
 
 | preset | host | port | protocol | location |
 |---|---|---|---|---|
-| Daegu (HL5NTR) | `hl5ntr.ddns.net` | 8074 | KiwiSDR WS | Daegu, South Korea |
-| Daegu 8-channel | `hl5ntr-sdr.ddns.net` | 8073 | KiwiSDR WS | Daegu, South Korea |
-| Minoh | `nr601sdrnet.ddns.net` | 4400 | KiwiSDR WS | Minoh, Japan |
-| UberSDR tunnel | `7l4iou.tunnel.ubersdr.org` | 443 | UberSDR WSS | — |
+| **Daegu, KR (HL5NTR KiwiSDR)** | `hl5ntr.ddns.net` | 8074 | KiwiSDR WS | Daegu, South Korea |
+| Custom | — | — | any KiwiSDR / UberSDR / rtl_tcp | — |
 
 Select one from the **Receiver** dropdown. It fills the host, port, path and TLS settings and sets the centre frequency. **Custom** lets you enter any KiwiSDR, UberSDR or `rtl_tcp` endpoint by hand.
 
-You can also use local hardware: RTL-SDR (with Q-branch direct sampling for HF), USRP B210, Airspy HF+, or HackRF — or open an IQ file directly.
+The player has two sources: **IQ File** (open a recording) and **Network SDR (KiwiSDR)** (live stream from the receiver above).
 
 ---
 

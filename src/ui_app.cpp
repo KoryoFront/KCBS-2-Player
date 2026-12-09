@@ -650,11 +650,16 @@ int runGuiApp(const std::string& initialIqFile) {
 
     int winW = 1440, winH = 920;
     {
-        // Size the window in physical pixels so it occupies a sensible area at any DPI.
-        float xs = 1.0f, ys = 1.0f;
+        // Fit inside the monitor work area, in physical pixels.
         GLFWmonitor* mon = glfwGetPrimaryMonitor();
-        if (mon) glfwGetMonitorContentScale(mon, &xs, &ys);
-        if (xs > 1.05f) { winW = int(1440 * xs * 0.8f); winH = int(920 * xs * 0.8f); }
+        int mx = 0, my = 0, mw = 1440, mh = 920;
+        if (mon) glfwGetMonitorWorkarea(mon, &mx, &my, &mw, &mh);
+        if (mw > 200 && mh > 200) {
+            winW = (mw * 9) / 10;
+            winH = (mh * 9) / 10;
+            if (winW > 1600) winW = 1600;
+            if (winH > 1000) winH = 1000;
+        }
     }
     GLFWwindow* window = glfwCreateWindow(winW, winH, "KCBS-2 Player", nullptr, nullptr);
     if (!window) {
@@ -678,7 +683,7 @@ int runGuiApp(const std::string& initialIqFile) {
         glfwGetWindowContentScale(window, &xs, &ys);
         if (xs > 0.1f) uiScale = xs;
     }
-    const float uiPx = 18.0f * uiScale;
+    const float uiPx = 15.0f * uiScale;
 
     static const char* kLatinFonts[] = {
 #ifdef _WIN32
@@ -701,6 +706,27 @@ int runGuiApp(const std::string& initialIqFile) {
 
     // Hangul glyphs. Windows ships Malgun Gothic (malgun.ttf) and the older Gulim/Batang
     // families; Linux uses Noto CJK. Without one of these the Korean text renders as '?'.
+    // Hangul plus the symbol blocks the interface actually uses: arrows, math signs,
+    // general punctuation, CJK punctuation and fullwidth forms. Anything outside a loaded
+    // range renders as '?', which is what a plain Korean-only range caused.
+    static ImWchar kExtraRanges[] = {
+        0x00A0, 0x00FF,   // Latin-1 supplement
+        0x2000, 0x206F,   // general punctuation
+        0x20A0, 0x20BF,   // currency
+        0x2100, 0x214F,   // letterlike (Numero, Celsius)
+        0x2190, 0x21FF,   // arrows
+        0x2200, 0x22FF,   // mathematical operators
+        0x2500, 0x257F,   // box drawing
+        0x25A0, 0x25FF,   // geometric shapes
+        0x2600, 0x26FF,   // misc symbols
+        0x3000, 0x303F,   // CJK symbols and punctuation
+        0x3130, 0x318F,   // Hangul compatibility jamo
+        0x4E00, 0x9FFF,   // CJK unified ideographs (Hanja in station text)
+        0xAC00, 0xD7A3,   // Hangul syllables
+        0xFF00, 0xFFEF,   // fullwidth forms
+        0
+    };
+
     static const char* kCjkFonts[] = {
 #ifdef _WIN32
         "C:/Windows/Fonts/malgun.ttf",
@@ -727,7 +753,7 @@ int runGuiApp(const std::string& initialIqFile) {
         ImFontConfig fcfg;
         fcfg.MergeMode = true;
         fcfg.PixelSnapH = true;
-        ui.cjkFont = io.Fonts->AddFontFromFileTTF(path, uiPx, &fcfg, io.Fonts->GetGlyphRangesKorean());
+        ui.cjkFont = io.Fonts->AddFontFromFileTTF(path, uiPx, &fcfg, kExtraRanges);
         if (ui.cjkFont) break;
     }
     if (uiScale > 1.05f) ImGui::GetStyle().ScaleAllSizes(uiScale);
@@ -797,7 +823,9 @@ int runGuiApp(const std::string& initialIqFile) {
 
         // Top Bar
         {
-            ImGui::BeginChild("TopControls", ImVec2(0, 96), true);
+            // Height follows the font size so nothing clips on a high-DPI display.
+            const float topRowH = ImGui::GetFrameHeightWithSpacing();
+            ImGui::BeginChild("TopControls", ImVec2(0, topRowH * 2.0f + 26.0f), true);
 
             if (ImGui::Button(ui.mainTab == 0 ? "[ Home ]" : "Home")) ui.mainTab = 0;
             ImGui::SameLine();
@@ -830,13 +858,13 @@ int runGuiApp(const std::string& initialIqFile) {
             }
             ImGui::SameLine();
             ImGui::SetNextItemWidth(110);
-            if (ImGui::InputDouble("Center kHz", &ui.centerKHz, 1.0, 50.0, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
+            if (ImGui::InputDouble("Center", &ui.centerKHz, 1.0, 50.0, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue)) {
                 ui.ctrl.setCenterFrequency(ui.centerKHz * 1000.0);
             }
             ImGui::SameLine();
             const float maxOffset = float(std::max(4000.0, snap.sampleRate * 0.48));
             ImGui::SetNextItemWidth(130);
-            if (ImGui::SliderFloat("Offset Hz", &ui.tuneOffsetHz, -maxOffset, maxOffset, "%.0f")) {
+            if (ImGui::SliderFloat("Offset", &ui.tuneOffsetHz, -maxOffset, maxOffset, "%.0f")) {
                 ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
             }
             ImGui::SameLine();
@@ -854,7 +882,8 @@ int runGuiApp(const std::string& initialIqFile) {
             if (ImGui::SliderFloat("Vol", &ui.volume, 0.0f, 1.5f, "%.2f")) ui.ctrl.setAudioVolume(ui.volume);
             ImGui::SameLine();
             if (ImGui::Checkbox("Mute", &ui.muted)) ui.ctrl.setAudioMuted(ui.muted);
-            ImGui::SameLine();
+
+            ImGui::NewLine();
             if (snap.recordingWav) {
                 if (ImGui::Button("Stop WAV")) ui.ctrl.stopWavRecording();
             } else {
@@ -1325,13 +1354,24 @@ int runGuiApp(const std::string& initialIqFile) {
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings);
             ImGui::BeginChild("HomeScroll", ImVec2(0, ImGui::GetContentRegionAvail().y - 42), false);
 
+            // Centre a fixed-width reading column: spacer | content | spacer.
+            const float availW = ImGui::GetContentRegionAvail().x;
+            const float colW = (availW < 900.0f) ? availW : 900.0f;
+            ImGui::BeginTable("homecenter", 3, ImGuiTableFlags_SizingFixedFit);
+            ImGui::TableSetupColumn("l", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("c", ImGuiTableColumnFlags_WidthFixed, colW);
+            ImGui::TableSetupColumn("r", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(1);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + colW);
+
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.80f, 1.00f, 1.0f));
             ImGui::SetWindowFontScale(1.9f);
             ImGui::TextUnformatted("KCBS-2 Player");
             ImGui::SetWindowFontScale(1.0f);
             ImGui::PopStyleColor();
             ImGui::TextWrapped(
-                "A receiver and playback application for KCBS-2 - \xEC\xA1\xB0\xEC\x84\xA0\xEC\xA4\x91\xEC\x95\x99\xEC\xA0\x9C2\xEB\x9D\xBC\xEC\xA7\x80\xEC\x98\xA4\xEB\xB0\xA9\xEC\x86\xA1 "
+                "A receiver and playback application for KCBS-2 - \xEC\xA1\xB0\xEC\x84\xA0\xEC\xA4\x91\xEC\x95\x99\xEC\xA0\x9C" "2\xEB\x9D\xBC\xEC\xA7\x80\xEC\x98\xA4\xEB\xB0\xA9\xEC\x86\xA1 "
                 "(Korean Central Broadcasting Station, Second Programme), the North Korean state radio service that "
                 "broadcasts DRM on shortwave at 3205 kHz and 6140 kHz.");
             ImGui::Spacing();
@@ -1358,7 +1398,14 @@ int runGuiApp(const std::string& initialIqFile) {
             ImGui::TextWrapped("Built on the Dream DRM receiver (GPL-2.0), the 3GPP EVS reference software, Dear ImGui, GLFW, PortAudio and FFTW. "
                                "See Credits for the full list and HISTORY.md for the technical narrative.");
 
+            ImGui::PopTextWrapPos();
+            ImGui::EndTable();
             ImGui::EndChild();
+
+            // Centre the action buttons under the column.
+            const float btnW = 220.0f + 8.0f + 120.0f;
+            const float btnPad = (ImGui::GetContentRegionAvail().x - btnW) * 0.5f;
+            if (btnPad > 1.0f) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + btnPad);
             if (ImGui::Button("Open the Player  >", ImVec2(220, 34))) ui.mainTab = 1;
             ImGui::SameLine();
             if (ImGui::Button("Credits", ImVec2(120, 34))) ui.showCreditsModal = true;
