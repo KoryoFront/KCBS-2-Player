@@ -20,10 +20,22 @@ The published `KCBS-2-Player.exe` is built this way: mingw-w64, statically linke
 DLLs and no installer.
 
 ```bash
-sudo apt install mingw-w64 cmake ninja-build
-bash build-tools/build-win-deps.sh      # zlib, fftw (float+double), glfw, portaudio
-bash build-tools/build-windows.sh
+sudo apt install mingw-w64 cmake ninja-build curl
+# mingw must use the posix thread model (std::thread / std::mutex):
+sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+
+bash build-tools/build-win-deps.sh   # zlib, fftw (double AND float), glfw, portaudio
+bash build-tools/make-shims.sh       # Winsock2.h case shim, on a case-sensitive filesystem
+bash build-tools/build-windows.sh    # configure + build
 ```
+
+Dependencies are fetched as upstream tarballs, so no `deb-src` repositories are needed.
+FFTW is built twice: Dream links the double-precision `libfftw3`, the spectrum display
+uses `libfftw3f`. The exe must import only system DLLs — check with
+`x86_64-w64-mingw32-objdump -p build-win/KCBS-2-Player.exe | grep 'DLL Name'`. If
+`libfdk-aac-2.dll` appears, `BUILD_SHARED_LIBS=OFF` was not applied and the exe will fail
+with `0xC0000135`.
 
 `build-tools/build-windows.sh` configures with `cmake/toolchain-mingw64.cmake` and writes
 `build-win/KCBS-2-Player.exe`.

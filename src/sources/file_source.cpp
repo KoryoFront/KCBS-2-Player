@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <vector>
 
@@ -127,6 +128,50 @@ bool FileSource::seek(float norm01) {
     return true;
 }
 
+
+namespace {
+
+// Minimal RIFF/WAVE reader for uncompressed PCM. IQ recordings from KiwiSDR and most
+// SDR software are plain 16-bit stereo WAV, so this removes the dependency on a
+// libsndfile build that is not shipped with the Windows release.
+struct WavInfo { int channels = 0; int sampleRate = 0; int bits = 0; int64_t dataOffset = 0; int64_t dataBytes = 0; bool pcm = false; };
+
+bool readWavHeader(const std::string& path, WavInfo& wi) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    char riff[12];
+    if (!f.read(riff, 12)) return false;
+    if (std::memcmp(riff, "RIFF", 4) != 0 || std::memcmp(riff + 8, "WAVE", 4) != 0) return false;
+    int16_t fmtTag = 0, chans = 0, bits = 0;
+    int32_t rate = 0;
+    bool haveFmt = false;
+    while (f) {
+        char id[4]; uint32_t sz = 0;
+        if (!f.read(id, 4)) break;
+        if (!f.read(reinterpret_cast<char*>(&sz), 4)) break;
+        const std::streampos body = f.tellg();
+        if (std::memcmp(id, "fmt ", 4) == 0) {
+            char fmt[16]{};
+            f.read(fmt, std::min<size_t>(sz, sizeof(fmt)));
+            std::memcpy(&fmtTag, fmt + 0, 2);
+            std::memcpy(&chans,  fmt + 2, 2);
+            std::memcpy(&rate,   fmt + 4, 4);
+            std::memcpy(&bits,   fmt + 14, 2);
+            haveFmt = true;
+        } else if (std::memcmp(id, "data", 4) == 0) {
+            wi.dataOffset = int64_t(body);
+            wi.dataBytes = int64_t(sz);
+            wi.channels = chans; wi.sampleRate = int(rate); wi.bits = bits;
+            wi.pcm = (fmtTag == 1);
+            return haveFmt;
+        }
+        f.seekg(body + std::streamoff(sz + (sz & 1)));
+    }
+    return false;
+}
+
+} // namespace
+
 bool FileSource::start(IqCallback cb) {
     stop();
     cb_ = std::move(cb);
@@ -137,7 +182,16 @@ bool FileSource::start(IqCallback cb) {
     const std::string ext = lowerExt(cfg_.path);
     if (ext == ".flac" || ext == ".wav" || ext == ".ogg") {
         if (!sndfileApi().ok) {
-            setStatus("libsndfile.so.1 missing; cannot open " + ext);
+            // Fall back to the built-in reader for plain PCM WAV, so IQ recordings work
+            // on a system without libsndfile (the Windows release ships none).
+            WavInfo wi{};
+            if (ext == ".wav" && readWavHeader(cfg_.path, wi) && wi.pcm && wi.channels == 2 && wi.bits == 16) {
+                sampleRate_.store(double(wi.sampleRate > 0 ? wi.sampleRate : 48000), std::memory_order_relaxed);
+                running_.store(true, std::memory_order_relaxed);
+                worker_ = std::thread(&FileSource::runLoop, this);
+                return true;
+            }
+            setStatus("Cannot open " + ext + " (libsndfile not found; convert to .wav PCM or .cs16)");
             return false;
         }
         SfInfo info{};
@@ -183,7 +237,11 @@ void FileSource::stop() {
 void FileSource::runLoop() {
     const std::string ext = lowerExt(cfg_.path);
     Format fmt = Format::Cf32;
-    if (ext == ".flac" || ext == ".wav" || ext == ".ogg") fmt = Format::Sndfile;
+    if (ext == ".flac" || ext == ".wav" || ext == ".ogg") {
+        WavInfo probe{};
+        fmt = (!sndfileApi().ok && ext == ".wav" && readWavHeader(cfg_.path, probe)) ? Format::WavPcm
+                                                                                  : Format::Sndfile;
+    }
     else if (ext == ".cs16" || ext == ".s16") fmt = Format::Cs16;
     else if (ext == ".cs8" || ext == ".s8") fmt = Format::Cs8;
     else if (ext == ".cu8" || ext == ".u8") fmt = Format::Cu8;
@@ -212,11 +270,24 @@ void FileSource::runLoop() {
         }
         if (fmt == Format::Cs16) frameBytes = 4;
         else if (fmt == Format::Cs8) frameBytes = 2;
+        else if (fmt == Format::WavPcm) frameBytes = 4;
         else if (fmt == Format::Cu8) frameBytes = 2;
         else frameBytes = 8;
         const auto fileBytes = int64_t(rawFile.tellg());
-        totalFrames = fileBytes / int64_t(frameBytes);
-        rawFile.seekg(0);
+        if (fmt == Format::WavPcm) {
+            // Skip the RIFF header: the samples begin at the data chunk.
+            WavInfo wi{};
+            if (readWavHeader(cfg_.path, wi) && wi.dataBytes > 0) {
+                totalFrames = wi.dataBytes / int64_t(frameBytes);
+                rawFile.seekg(wi.dataOffset);
+            } else {
+                totalFrames = 0;
+                rawFile.seekg(0);
+            }
+        } else {
+            totalFrames = fileBytes / int64_t(frameBytes);
+            rawFile.seekg(0);
+        }
     }
 
     const double sr = sampleRate_.load(std::memory_order_relaxed);
@@ -272,6 +343,16 @@ void FileSource::runLoop() {
             rawFile.read(reinterpret_cast<char*>(iqBuf.data()), std::streamsize(wantFrames * frameBytes));
             got = size_t(rawFile.gcount()) / frameBytes;
         } else if (fmt == Format::Cs16) {
+            s16Buf.resize(wantFrames * 2);
+            rawFile.read(reinterpret_cast<char*>(s16Buf.data()), std::streamsize(wantFrames * frameBytes));
+            got = size_t(rawFile.gcount()) / frameBytes;
+            constexpr float inv = 1.0f / 32768.0f;
+            for (size_t i = 0; i < got; ++i) {
+                iqBuf[i] = {float(s16Buf[2 * i]) * inv, float(s16Buf[2 * i + 1]) * inv};
+            }
+        } else if (fmt == Format::WavPcm) {
+            // Plain PCM WAV is little-endian int16; KiwiSDR recordings store I and Q
+            // interleaved in that order.
             s16Buf.resize(wantFrames * 2);
             rawFile.read(reinterpret_cast<char*>(s16Buf.data()), std::streamsize(wantFrames * frameBytes));
             got = size_t(rawFile.gcount()) / frameBytes;

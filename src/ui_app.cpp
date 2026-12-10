@@ -827,7 +827,10 @@ int runGuiApp(const std::string& initialIqFile) {
         {
             // Height follows the font size so nothing clips on a high-DPI display.
             const float topRowH = ImGui::GetFrameHeightWithSpacing();
-            ImGui::BeginChild("TopControls", ImVec2(0, topRowH * 3.6f + 16.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            // Network SDR draws two rows of settings (Receiver, then Proto/Host/Port);
+            // every other source fits on one, so give that source extra height.
+            const float topRows = (ui.sourceIdx == 5) ? 6.2f : 3.6f;
+            ImGui::BeginChild("TopControls", ImVec2(0, topRowH * topRows + 16.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
             if (ImGui::Button(ui.mainTab == 0 ? "[ Home ]" : "Home")) ui.mainTab = 0;
             ImGui::SameLine();
@@ -866,6 +869,9 @@ int runGuiApp(const std::string& initialIqFile) {
                 ui.centerKHz = 6140.0;
                 ui.ctrl.setCenterFrequency(6140000.0);
             }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("KCBS-2 uses 3205 kHz and 6140 kHz; only one carries DRM at a time.\n"
+                                  "Try the other if the waterfall shows no signal.");
             ImGui::SameLine(0.0f, 18.0f);
 
             // Label first, then the value, then the step buttons, so the group reads
@@ -1092,6 +1098,13 @@ int runGuiApp(const std::string& initialIqFile) {
                     ImGui::InputText("Path", ui.netPath, sizeof(ui.netPath));
                     ImGui::SameLine();
                     ImGui::Checkbox("TLS", &ui.netTls);
+#ifdef KCBS2_NO_TLS
+                    if (ui.netTls) {
+                        ImGui::SameLine();
+                        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.3f, 1.0f),
+                                           "TLS unavailable in this build - use a plain ws port");
+                    }
+#endif
                 } else {
                     const char* nrNames[] = {"1.024 M", "2.048 M", "2.4 M"};
                     ImGui::SetNextItemWidth(90);

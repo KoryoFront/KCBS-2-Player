@@ -60,6 +60,18 @@
 
 namespace player {
 
+// A recv() that timed out (SO_RCVTIMEO) or was interrupted should be retried.
+// Winsock reports that through WSAGetLastError(), not errno, so checking errno
+// alone on Windows turns every 1-second lull into a dropped connection.
+static bool recvShouldRetry() {
+#ifdef _WIN32
+    const int e = WSAGetLastError();
+    return e == WSAETIMEDOUT || e == WSAEWOULDBLOCK || e == WSAEINTR;
+#else
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+#endif
+}
+
 // On Windows the socket timeouts are DWORD milliseconds; on POSIX they are struct timeval.
 static void setSocketTimeout(int fd, int sec) {
 #ifdef _WIN32
@@ -118,7 +130,7 @@ struct NetIqSource::SocketConn {
             } else if (r == 0) {
                 return false;
             } else {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
+                if (recvShouldRetry()) continue;
                 return false;
             }
         }
@@ -397,7 +409,8 @@ void NetIqSource::runLoop() {
     }
     conn.closeConn();
     running_.store(false, std::memory_order_relaxed);
-    if (!stopRequested_.load(std::memory_order_relaxed) && statusText().find("failed") == std::string::npos) {
+    if (!stopRequested_.load(std::memory_order_relaxed) && statusText().find("failed") == std::string::npos &&
+        statusText().rfind("KiwiSDR ", 0) != 0) {
         setStatus("Stream closed");
     }
 }
@@ -431,7 +444,7 @@ void NetIqSource::runRtlTcp(SocketConn& conn) {
             if (cb_ && n > 0) cb_(iq.data(), n, sr);
         } else if (r == 0) {
             break;
-        } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        } else if (!recvShouldRetry()) {
             break;
         }
     }
@@ -448,7 +461,10 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
 
     std::string reqPath = cfg_.path.empty() ? "/" : cfg_.path;
     if (reqPath[0] != '/') reqPath = "/" + reqPath;
-    if (cfg_.protocol == NetProtocol::KiwiSdr && reqPath.find("/SND") == std::string::npos) {
+    // KiwiSDR only answers "/<timestamp>/SND"; a bare "/SND" (the preset's
+    // path) gets no reply at all, so add the timestamp in that case too.
+    if (cfg_.protocol == NetProtocol::KiwiSdr &&
+        (reqPath.find("/SND") == std::string::npos || reqPath == "/SND")) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::system_clock::now().time_since_epoch())
                             .count();
@@ -476,7 +492,7 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
     while (hdrBuf.size() < 8192 && !stopRequested_.load(std::memory_order_relaxed)) {
         const int r = conn.readBytes(&ch, 1);
         if (r <= 0) {
-            if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
+            if (r < 0 && recvShouldRetry()) continue;
             setStatus("WebSocket upgrade read failed");
             return;
         }
@@ -491,15 +507,12 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
     }
 
     if (cfg_.protocol == NetProtocol::KiwiSdr) {
-        sendWsText(conn, "SET auth t=kiwi p=#");
-        char tuneBuf[160];
-        std::snprintf(tuneBuf, sizeof(tuneBuf),
-                      "SET mod=iq low_cut=-6000 high_cut=6000 freq=%.3f",
-                      centerHz_.load(std::memory_order_relaxed) / 1000.0);
-        sendWsText(conn, tuneBuf);
-        sendWsText(conn, "SET AR OK in=12000 out=48000");
-        sendWsText(conn, "SET compression=0");
-        sendWsText(conn, "SET agc=0 man=100");
+        // Follow kiwirecorder's ordering: authenticate first, then send the
+        // receiver setup only after the server announces sample_rate, and
+        // acknowledge the audio rate only after it announces audio_rate.
+        // Commands sent before those announcements are not acted on, and the
+        // server then never starts the SND stream.
+        sendWsText(conn, "SET auth t=kiwi p=");
         sampleRate_.store(12000.0, std::memory_order_relaxed);
     } else {
         sampleRate_.store(48000.0, std::memory_order_relaxed);
@@ -511,6 +524,7 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
     std::vector<uint8_t> msgAccum;
     uint8_t msgOpcode = 0;
     std::vector<std::complex<float>> iqOut;
+    bool kiwiConfigured = false;
 
     while (!stopRequested_.load(std::memory_order_relaxed)) {
         if (cfg_.protocol == NetProtocol::KiwiSdr) {
@@ -569,8 +583,11 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
         }
         if (!fin) continue;
 
-        if (msgOpcode == 0x01) {
-            // Check KiwiSDR sample_rate announcement if sent as text
+        // KiwiSDR sends its "MSG ..." control lines in binary frames as well as
+        // text frames, so recognise them by prefix rather than by opcode.
+        const bool kiwiMsg = cfg_.protocol == NetProtocol::KiwiSdr && msgAccum.size() >= 4 &&
+                             std::memcmp(msgAccum.data(), "MSG ", 4) == 0;
+        if (msgOpcode == 0x01 || kiwiMsg) {
             const std::string txt(msgAccum.begin(), msgAccum.end());
             const auto srPos = txt.find("sample_rate=");
             if (srPos != std::string::npos) {
@@ -578,13 +595,45 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
                 if (sr >= 8000.0 && sr <= 48000.0) {
                     sampleRate_.store(sr, std::memory_order_relaxed);
                 }
+                if (cfg_.protocol == NetProtocol::KiwiSdr && !kiwiConfigured) {
+                    kiwiConfigured = true;
+                    char tuneBuf[160];
+                    std::snprintf(tuneBuf, sizeof(tuneBuf),
+                                  "SET mod=iq low_cut=-6000 high_cut=6000 freq=%.3f",
+                                  centerHz_.load(std::memory_order_relaxed) / 1000.0);
+                    sendWsText(conn, tuneBuf);
+                    sendWsText(conn, "SET agc=0 hang=0 thresh=-100 slope=6 decay=1000 manGain=50");
+                    sendWsText(conn, "SET squelch=0 max=0");
+                    sendWsText(conn, "SET compression=0");
+                    sendWsText(conn, "SET ident_user=KCBS-2-Player");
+                }
+            }
+            if (cfg_.protocol == NetProtocol::KiwiSdr) {
+                const auto arPos = txt.find("audio_rate=");
+                if (arPos != std::string::npos) {
+                    const int ar = std::atoi(txt.c_str() + arPos + 11);
+                    char arBuf[80];
+                    std::snprintf(arBuf, sizeof(arBuf), "SET AR OK in=%d out=48000", ar > 0 ? ar : 12000);
+                    sendWsText(conn, arBuf);
+                }
+                if (txt.find("too_busy=") != std::string::npos) {
+                    setStatus("KiwiSDR " + cfg_.host + " is full (all channels busy)");
+                } else if (txt.find("badp=1") != std::string::npos) {
+                    setStatus("KiwiSDR " + cfg_.host + " rejected the connection (password required)");
+                } else if (txt.find("down=") != std::string::npos) {
+                    setStatus("KiwiSDR " + cfg_.host + " is down or restarting");
+                }
             }
         } else if (msgOpcode == 0x02 && msgAccum.size() >= 4) {
             if (cfg_.protocol == NetProtocol::KiwiSdr) {
-                // KiwiSDR binary packet starts with "SND" + flags(1) + seq(4) + smeter(2) = 10 bytes
-                if (msgAccum.size() > 10 && std::memcmp(msgAccum.data(), "SND", 3) == 0) {
-                    const uint8_t* audio = msgAccum.data() + 10;
-                    const size_t n = (msgAccum.size() - 10) / 4;
+                // KiwiSDR SND packet: "SND" + flags(1) + seq(4) + smeter(2) = 10 bytes,
+                // and in IQ mode a further 10-byte GPS header follows
+                // (last_gps_solution(1) + dummy(1) + gpssec(4) + gpsnsec(4))
+                // before the big-endian int16 I/Q samples.
+                constexpr size_t kHdr = 10 + 10;
+                if (msgAccum.size() > kHdr && std::memcmp(msgAccum.data(), "SND", 3) == 0) {
+                    const uint8_t* audio = msgAccum.data() + kHdr;
+                    const size_t n = (msgAccum.size() - kHdr) / 4;
                     iqOut.resize(n);
                     constexpr float inv = 1.0f / 32768.0f;
                     for (size_t i = 0; i < n; ++i) {

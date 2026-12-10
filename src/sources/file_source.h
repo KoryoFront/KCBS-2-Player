@@ -40,7 +40,7 @@ public:
     static bool isSndfileAvailable();
 
 private:
-    enum class Format { Cf32, Cs16, Cs8, Cu8, Sndfile };
+    enum class Format { Cf32, Cs16, Cs8, Cu8, WavPcm, Sndfile };
 
     void runLoop();
     void setStatus(const std::string& s);
