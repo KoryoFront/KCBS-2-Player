@@ -24,7 +24,8 @@ int printBackends() {
     return 0;
 }
 
-int runHeadlessVerify(const std::string& path, double sampleRate, double maxSeconds) {
+int runHeadlessVerify(const std::string& path, double sampleRate, double maxSeconds,
+                      const std::string& audioOut = std::string()) {
     player::PlayerController ctrl;
     player::FileSourceConfig cfg;
     cfg.path = path;
@@ -34,8 +35,13 @@ int runHeadlessVerify(const std::string& path, double sampleRate, double maxSeco
     cfg.realtimePacing = false;
     cfg.maxSeconds = maxSeconds;
 
+    const bool wantWav = !audioOut.empty();
+    if (wantWav) ctrl.startWavRecording(audioOut);
+
     const auto t0 = std::chrono::steady_clock::now();
-    if (!ctrl.startFile(cfg, false)) {
+    // enableAudio=true also enables the PCM path that the WAV recorder taps;
+    // nothing is opened on the sound device when the recorder is the only consumer.
+    if (!ctrl.startFile(cfg, wantWav)) {
         const auto s = ctrl.snapshot();
         std::fprintf(stderr, "verify-iq failed to start: %s\n", s.sourceStatus.c_str());
         return 2;
@@ -106,6 +112,7 @@ void printUsage(const char* argv0) {
         "  --verify-iq <path>        Run headless verification on an IQ file and exit\n"
         "  --rate <hz>               Input sample rate for raw .cf32/.cs16/.cu8 (default: 48000)\n"
         "  --max-sec <seconds>       Max seconds to process in --verify-iq (default: full file)\n"
+        "  --audio-out <file.wav>    Write the decoded audio of a --verify-iq run\n"
         "  -h, --help                Show this help message\n",
         argv0
     );
@@ -115,6 +122,7 @@ void printUsage(const char* argv0) {
 
 int main(int argc, char** argv) {
     std::string verifyPath;
+    std::string audioOut;
     std::string initialGuiFile;
     double rawRate = 48000.0;
     double maxSec = 0.0;
@@ -125,6 +133,8 @@ int main(int argc, char** argv) {
             return printBackends();
         } else if (arg == "--verify-iq" && i + 1 < argc) {
             verifyPath = argv[++i];
+        } else if (arg == "--audio-out" && i + 1 < argc) {
+            audioOut = argv[++i];
         } else if (arg == "--rate" && i + 1 < argc) {
             rawRate = std::atof(argv[++i]);
         } else if (arg == "--max-sec" && i + 1 < argc) {
@@ -142,7 +152,7 @@ int main(int argc, char** argv) {
     }
 
     if (!verifyPath.empty()) {
-        return runHeadlessVerify(verifyPath, rawRate, maxSec);
+        return runHeadlessVerify(verifyPath, rawRate, maxSec, audioOut);
     }
     return player::runGuiApp(initialGuiFile);
 }

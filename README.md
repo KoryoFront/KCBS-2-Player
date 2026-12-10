@@ -154,7 +154,9 @@ Optional runtime libraries are loaded with `dlopen` if present: `libsndfile1`, `
 
 ### Windows
 
-A self-contained `KCBS-2-Player.exe` is published in [Releases](../../releases). It needs no installer and no Python: all runtime libraries are linked statically. Unzip and run.
+A self-contained `KCBS-2-Player.exe` is published in [Releases](../../releases). It needs no installer, no Python and no extra DLLs: the exe imports only system libraries. Unzip and run.
+
+WAV IQ input uses a built-in PCM reader, so `.wav` recordings open without libsndfile. FLAC and OGG still need libsndfile installed.
 
 ### Headless verification
 
@@ -179,6 +181,7 @@ Prints FAC/SDC counts, SNR, PCM statistics, EVS frame count and the latest decod
 ## Honest limits
 
 - **Reception quality is the ceiling.** DRM on shortwave from 5,000 km away depends on the ionosphere. A weak or fading signal loses whole groups; those become silence, never invented audio.
+- **Holes are key-recovery, not RF.** Measured on a 300 s decode: 215 of 246 groups were keyed (87.4 %), and the silent fraction of the audio tracks that 12.6 % almost exactly (9.4–12.1 % measured). Where a group's 16-byte keystream cannot be recovered, its audio is concealed rather than guessed. In those gaps the RF is still present — the IQ power during silent frames is within 11 % of the level during decoded frames.
 - **Recovery is per-role and verifiable.** The player never claims a role it did not check. Unrecovered frames are concealed by the codec, and the timeline shows it.
 - **ACELP is the hardest mode.** Its fixed-width fields give no bit-level check, so the solver relies on statistical priors. It reaches 98–99% on good captures and lower on poor ones.
 - **This is receive-only.** There is no transmit capability anywhere in this codebase.

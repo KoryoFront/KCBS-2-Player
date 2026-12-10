@@ -154,7 +154,9 @@ Optional runtime libraries are loaded with `dlopen` if present: `libsndfile1`, `
 
 ### Windows
 
-A self-contained `KCBS-2-Player.exe` is published in [Releases](../../releases). It needs no installer and no Python: all runtime libraries are linked statically. Unzip and run.
+A self-contained `KCBS-2-Player.exe` is published in [Releases](../../releases). It needs no installer, no Python and no extra DLLs: the exe imports only system libraries. Unzip and run.
+
+WAV IQ input uses a built-in PCM reader, so `.wav` recordings open without libsndfile. FLAC and OGG still need libsndfile installed.
 
 ### Headless verification
 
